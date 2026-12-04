@@ -20,7 +20,6 @@ function D=PVXMX(alpha, A, B, beta, C, informat)
 %                  'fp16', 'binary16', 'half',
 %                  'bf16', 'bfloat16', 'brainfloat16',
 %                  'tf32', 'tensorfloat32', 'xf32',
-%                  'fp8', 'bf8', 'fp8-e5m2', 'fp8-e4m3'
 %              Note:
 %                  fp32/fp64 correspond to sequential FMAs and are not
 %                  implemented in this model (can be computed directly in MATLAB).
@@ -31,7 +30,7 @@ function D=PVXMX(alpha, A, B, beta, C, informat)
 %
 
 % Allowed formats
-allowedInFormats = {'fp16','binary16', 'half','bf16','bfloat16','tf32','tensorfloat32','xf32','fp8-e5m2','fp8-e4m3','fp8','bf8'};
+allowedInFormats = {'fp16','binary16', 'half','bf16','bfloat16','tf32','tensorfloat32','xf32'};
 
 if exist('informat', 'var')
     if (~ismember(lower(informat), allowedInFormats))
@@ -57,12 +56,12 @@ def_params.frmode         = 'rne';  % Final rounding mode:
 def_params.armode = 'rd';   % Rounding mode during 2-operand alignment:
                                    % 'rd' = round-down (towards -Inf)
                                    % (multi-operand alignment uses truncation)
-def_params.rd_norm_aware = 1;    % RD of Sacc with Norm. aware
+def_params.rd_norm_aware = 0;    % RD of Sacc with Norm. aware
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
 
 %---------------- Accumulation architecture ----------------%
 def_params.global_alignment  = 1;   % Align all products (and optionally c) to a common exponent
-def_params.late_partial_sum  = 1;   % Add accumulation term 'c' after product summation
+def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product summation
                                    % (products kept in denormalised form)
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
 def_params.pair_wise_sum     = 0;   % Enable pair-wise summation (not implemented)
@@ -73,17 +72,17 @@ def_params.min_exp_limit   = -1024; % Minimum exponent allowed for product align
 def_params.c_min_exp_limit = 1;     % Control minimum exponent for c:
                                    % 1 → clamp to -126 (FP32 subnormal boundary)
                                    % 0 → allow special handling when c = 0
-def_params.prd_limit = 1;          % products are limited by output exponent bits, 1: yes, 0: allowed to exceed                                       
+def_params.prd_limit = 0;          % products are limited by output exponent bits, 1: yes, 0: allowed to exceed                                       
 def_params.fp8_fnuz = 0;           % fp8 fnuz is OFF
 %---------------- Accuracy / reference model ----------------%
 def_params.correct_rounding = 0;    % Enable exact (Kulisch-style) accumulation
                                    % (used as reference / ground truth model)
                                 
 %---------------- Subnormal handling ----------------%
-def_params.in_subnormals  = 1;   % Input subnormal support:
+def_params.in_subnormals  = 0;   % Input subnormal support:
                                 % 1 → preserve and process subnormals
                                 % 0 → flush subnormals to zero (FTZ)
-def_params.out_subnormals = 1;   % Output subnormal support:
+def_params.out_subnormals = 0;   % Output subnormal support:
                                 % 1 → generate subnormal outputs
                                 % 0 → flush subnormal results to zero
 
@@ -96,7 +95,7 @@ elseif ismember(informat, {'tf32','tensorfloat32','xf32'})
         def_params.fma = 1;   
 else
   % Should not be reached due to earlier validation
-  error("Error detected in informat setting in CDNA3.m file");
+  error("Error detected in input format setting in PVXMX.m file");
 end
     
 D = GEMM(alpha, A, B, beta, C, informat, 'binary32', def_params);
