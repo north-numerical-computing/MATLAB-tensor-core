@@ -108,6 +108,14 @@ Matrix core models of
 1. CDNA 1 (M100)
 2. CDNA 2 (MI210, MI250)
 3. CDNA 3 (MI300, MI300A, MI300X)
+
+Xe Matrix eXtension (XMX) cores on
+1. Intel Ponte Vecchio Max 1550 (soon)
+
+Advanced Matrix Extensions on
+1. 4th Gen Xeon Processor
+2. 5th Gen Xeon Processor
+3. 6th Gen Xeon Processor
  
 ## References
 [1] F. A. Khattak, M. Mikaitis and C. J. Graziani, *[Accurate Models of AMD Matrix Cores](https://arxiv.org/abs/2609.14845)*.<br>
