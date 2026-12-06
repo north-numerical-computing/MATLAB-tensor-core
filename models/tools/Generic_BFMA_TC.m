@@ -51,7 +51,7 @@ else
 end
 
 % RD of Sacc -- with norm. awareness
-if isfield(model_params, 'rd_borrow_carry')
+if isfield(model_params, 'rd_norm_aware')
     rd_norm_aware = model_params.rd_norm_aware;
 else
     rd_norm_aware = 0;    
