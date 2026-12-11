@@ -36,11 +36,14 @@ odd_even_grouping = model_params.odd_even_grouping;
 pair_wise_sum     = model_params.pair_wise_sum;
 min_exp_limit     = model_params.min_exp_limit;
 c_min_exp_limit   = model_params.c_min_exp_limit;
-align_round_mode  = model_params.armode;
+armode_gba        = model_params.armode_gb;
+armode_nns        = model_params.armode_nns;
+
 out_subnormals     = model_params.out_subnormals;
-in_subnormals     = model_params.in_subnormals;
-prd_limit         = model_params.prd_limit;
-denorm_prd       = model_params.denorm_prd;
+in_subnormals      = model_params.in_subnormals;
+
+prd_limit          = model_params.prd_limit;
+denorm_prd         = model_params.denorm_prd;
 
 
 %% special params
@@ -57,6 +60,13 @@ else
     rd_norm_aware = 0;    
 end
 
+
+% Intel XMX model (two interleaved chains); optional field, default off
+if isfield(model_params, 'interleaved_chains')
+    interleaved_chains = model_params.interleaved_chains;
+else
+    interleaved_chains = 0;
+end
 
 %% =========================================================================
 % Initialization
@@ -78,6 +88,65 @@ end
 if ~out_subnormals && abs(c)<(2^emin_output)
     c=0;
 end
+
+
+%% Interleaved chains (Intel XMX and AMX)
+% One block is one instruction. Its products are split into steps of
+% step_size consecutive products, which go round-robin to n_chains chains.
+% Each step runs the selected step model (e.g. global_alignment for XMX,
+% correct_rounding for AMX) on the chain value and its products. The chains
+% are then joined by one correctly rounded addition (join_rmode).
+%   chain_c_entry = 'first': c is the starting value of chain 1 (XMX)
+%   chain_c_entry = 'last' : all chains start from 0 and c is added after
+%                            the join, in its own correctly rounded addition (AMX)
+if interleaved_chains
+    P = model_params;
+    P.interleaved_chains = 0;          % inside a step: the plain step model
+    P.fma = P.step_size;
+    if isfield(model_params, 'chain_c_entry')
+        c_entry = model_params.chain_c_entry;
+    else
+        c_entry = 'first'; % talks about XMX entry for c
+    end
+    % joining rounding mode
+    if isfield(model_params, 'join_rmode')
+        join_rmode = model_params.join_rmode;
+    else
+        join_rmode = 'rne';
+    end
+
+    ns    = numel(a_block) / P.step_size;
+    chain = zeros(1, P.n_chains);
+    if strcmp(c_entry, 'first')
+        chain(1) = c;                  % chain 1 starts from c, the others from 0
+    end
+    for j = 0:ns-1
+        idx = j*P.step_size + (1:P.step_size);
+        ch  = mod(j, P.n_chains) + 1;  % round-robin: X, Y, X, Y, ...
+        if P.correct_rounding && P.step_size == 1
+            % one product per step, correctly rounded: an FMA
+            chain(ch) = fma_step(chain(ch), a_block(idx), b_block(idx), P, ...
+                                 emin_input, emin_output, NoManBitsOut, NoExpBitsOut);
+        else
+            chain(ch) = Generic_BFMA_TC(a_block(idx), b_block(idx), chain(ch), P);
+        end
+    end
+    % join: one correctly rounded addition of the chains
+    d = join_chains(chain, join_rmode, model_params.out_subnormals, ...
+                    emin_output, NoManBitsOut, NoExpBitsOut);
+    if strcmp(c_entry, 'last')
+        if ~model_params.out_subnormals && abs(c) < 2^emin_output
+            c = 0;                     % a subnormal c is read as zero
+        end
+        d = join_chains([d, c], join_rmode, model_params.out_subnormals, ...
+                        emin_output, NoManBitsOut, NoExpBitsOut);
+    end
+    return
+end
+
+
+
+
 
 % Identify positions where product will be zero
 % will remove this in future to avoid resizing arrays
@@ -181,33 +250,30 @@ if correct_rounding
         prod_sig, prod_exp, c, sign_bits, c_zero_check);
 
 
-%--------------------------------------------------------------------------
+%% --------------------------------------------------------------------------
 % Model 2: Pair-wise summation
-%--------------------------------------------------------------------------
+%% --------------------------------------------------------------------------
 elseif pair_wise_sum
     % this function does not require product significand and exponent
     % separately
     d = pws_main(a_block,b_block,c,in_subnormals,out_subnormals,OutRoundMode,emin_input,emin_output);
+    
     return;
     
 %--------------------------------------------------------------------------
 % Model 3: Global alignment model (e.g., NVIDIA / CDNA-3)
 %--------------------------------------------------------------------------
 elseif global_alignment
-    
     % Include accumulation term early unless delayed
     if ~c_zero_check && ~late_partial_sum
         sign_bits(end+1) = (c < 0);
     end
-
     % pass c=0 in case late_partial_sum parameter is ON
     c_temp = c;
     c_temp(late_partial_sum == 1) = 0;
     
-    [dbits, dexp, sOut, prod_max_exp, prod_sum] = ...
-        GlobalAlignmentSum(prod_sig, prod_exp, ...
-        c_temp, sign_bits, ...
-        neab, stkbitenabled, min_exp_limit, 0);
+    [dbits, dexp, sOut, prod_max_exp, prod_sum] = GlobalAlignmentSum(prod_sig, prod_exp, ...
+                            c_temp, neab, stkbitenabled, min_exp_limit, (~late_partial_sum)*c_min_exp_limit,armode_gba);
     
     %---------------- Late partial sum ----------------
     if late_partial_sum
@@ -232,13 +298,27 @@ elseif global_alignment
         % case 2: when c is shifted w.r.t product sum 
         shift_c = 0;
                % Add partial sums
-            [max_exp, prod_sum_unnorm, sOut, neab] = ...
-            AddTwoNonNormSums(prod_max_exp, c_exp, sOut, ...
+         [max_exp, prod_sum_unnorm, sOut, neab] = ...
+         AddTwoNonNormSums(prod_max_exp, c_exp, sOut, ...
             c_sign, prod_sum, c_sig_uint, ...
-            align_round_mode, shift_p_sum, shift_c, neab,0,rd_norm_aware);
+            armode_nns, shift_p_sum, shift_c, neab,0,rd_norm_aware);
+        
+         nfb_psum_c = 31; % psum is RD to 31 fractional bits
         
         % Normalize result
         [dbits, dexp] = norm_helper(prod_sum_unnorm, max_exp, neab, 0);
+            % CDNA 3 feature of norm aware RD to 31 fractional bits
+        if dexp < emin_output && rd_norm_aware
+            shift = dexp - emin_output;
+            dbits = subnormalsignificand(dbits, abs(shift), 0);
+            dexp  = emin_output;
+        end
+        if rd_norm_aware
+            [dbits, dexp] = ieeeround(dbits, 'rd', ...
+                                 nfb_psum_c, sOut, double(dexp));
+    
+        end
+    
     end
 
 
@@ -250,17 +330,17 @@ elseif odd_even_grouping
     % Even-indexed products
     [~, ~, even_sign, even_exp, even_sum] = ...
         GlobalAlignmentSum(prod_sig(1:2:end), prod_exp(1:2:end), ...
-        0, sign_bits(1:2:end), neab, 0, min_exp_limit, 0);
+        0, neab, 0, min_exp_limit, 0,armode_gba);
     
     % Odd-indexed products
     [~, ~, odd_sign, odd_exp, odd_sum] = ...
         GlobalAlignmentSum(prod_sig(2:2:end), prod_exp(2:2:end), ...
-        0, sign_bits(2:2:end), neab, 0, min_exp_limit, 0);
+        0, neab, 0, min_exp_limit, 0,armode_gba);
     
      [max_exp, prod_sum, sOut, neab] = ...
         AddTwoNonNormSums(even_exp, odd_exp, even_sign, ...
         odd_sign, even_sum, odd_sum, ...
-        align_round_mode, 0, 0, neab,0,0);
+        armode_nns, 0, 0, neab,0,0);
     
     % Add accumulation term c
     if ~c_zero_check
@@ -280,14 +360,25 @@ elseif odd_even_grouping
         shift_p_sum = 32 - 24; 
         % case 2: when c is shifted w.r.t product sum 
         shift_c = 0;
+        nfb_psum_c = 31; % psum is RD to 31 fractional bits
 
     [max_exp, prod_sum_unnorm, sOut, neab] = ...
         AddTwoNonNormSums(max_exp, int16(c_exp), sOut, ...
         c_sign, prod_sum, c_sig_uint, ...
-        align_round_mode, shift_p_sum, shift_c, neab,1,rd_norm_aware);
+        armode_nns, shift_p_sum, shift_c, neab,1,rd_norm_aware);
     
     [dbits, dexp] = norm_helper(prod_sum_unnorm, max_exp, neab, 0);
-
+         % CDNA 3 feature of norm aware RD to 31 fractional bits
+        if dexp < emin_output && rd_norm_aware
+            shift = dexp - emin_output;
+            dbits = subnormalsignificand(dbits, abs(shift), 0);
+            dexp  = emin_output;
+        end
+        if rd_norm_aware
+            [dbits, dexp] = ieeeround(dbits, 'rd', ...
+                                 nfb_psum_c, sOut, double(dexp));
+    
+        end
 
 %--------------------------------------------------------------------------
 % Placeholder for additional models
@@ -333,8 +424,11 @@ end
 %% =========================================================================
 % Convert bit representation to decimal value
 % =========================================================================
+fractional_bits = dbits(3:end) - '0';
+
 mantissa = (dbits(1) - '0') + ...
-           bin2dec(dbits(3:NoManBitsOut+2)) * 2^(-NoManBitsOut);
+           sum(fractional_bits(1:min(end,NoManBitsOut)) .* ...
+           2.^(-(1:min(length(fractional_bits),NoManBitsOut))));
 
 d = mantissa * 2^double(dexp);
 
@@ -510,6 +604,9 @@ function d=pws_fma(prod,out_subnormals,min_out)
 end
 
 
+
+
+
 %==========================================================================
 %% Function: 
 % Purpose : Simulat the NVIDIA/AMD TC behaviour for a full FMA,
@@ -521,11 +618,12 @@ end
 % and c is added at the end with RNE
 %==========================================================================
 %==========================================================================
-function [dbits, dexp, signOut,max_exp,sum_unormalised] = GlobalAlignmentSum(prod_sig, prod_exp, c, sign_bits,neab,stkbitenabled,min_exp_limit,c_min_exp_limit)
+function [dbits, dexp, signOut,max_exp,sum_unormalised] = GlobalAlignmentSum(prod_sig, prod_exp, c,neab,stkbitenabled,min_exp_limit,c_min_exp_limit,armode)
 
-    [max_exp, align_sigs] = AlignSignficand(prod_sig,prod_exp,c,neab,stkbitenabled,min_exp_limit,c_min_exp_limit);
+    [max_exp, align_sigs,sign_bits] = AlignSignficand(prod_sig,prod_exp,c,neab,stkbitenabled,min_exp_limit,c_min_exp_limit,armode);
     sum_unormalised=dot(double(align_sigs),(1-2*(sign_bits)));
-    signOut=sum_unormalised<0;
+    signOut = sum_unormalised<0;
+   
     % this is for checking and may require for debugging (NVIDIA)
      if sum_unormalised==0
             dexp=0;
@@ -543,11 +641,11 @@ function [max_exp,prod_sum_unnorm,prod_sum_sign,neab]=AddTwoNonNormSums(max_exp_
     
     max_exp=max([max_exp_1,max_exp_2]);
     shift=abs(max_exp_1-max_exp_2);
-    
+
+
     if eab_1<0 || eab_2<0
         error('Alignment Bits Post Global or Grouped Global Alignment Should not be Negative');
     end
-
 
     % convert all sums to uint64 for safety
     sum_1=uint64(abs(sum_1)); sum_2=uint64(abs(sum_2));
@@ -578,7 +676,8 @@ function [max_exp,prod_sum_unnorm,prod_sum_sign,neab]=AddTwoNonNormSums(max_exp_
             otherwise
                 % truncation
         end
-        sum_1=bitshift(sum_1,-shift)+uint64(ulpAdjustment);
+        sum_1= bitshift(sum_1,-shift)+uint64(ulpAdjustment);
+
     elseif max_exp_2<max_exp  
         % round down odd indexed product sum
         rd_borrow_carry = 0;
@@ -602,6 +701,7 @@ function [max_exp,prod_sum_unnorm,prod_sum_sign,neab]=AddTwoNonNormSums(max_exp_
             otherwise
                 % truncation
         end
+
         sum_2=bitshift(sum_2,-shift)+uint64(ulpAdjustment);
     else
        
@@ -609,18 +709,6 @@ function [max_exp,prod_sum_unnorm,prod_sum_sign,neab]=AddTwoNonNormSums(max_exp_
     operands=double([sum_1,sum_2]);
     prod_sum_unnorm=dot(operands,1-2*[sign_1,sign_2]);
     prod_sum_sign=prod_sum_unnorm<0;
-
-   % CDNA 3 Arch: (RD + Normalisation) of Sacc (refer to the paper Algo 1)    
-    if rd_borrow_carry
-        %neab=neab+1;
-        no_bits = floor(log2(abs(prod_sum_unnorm))) + 1;
-        shift = max(0, no_bits - 32);
-
-        if shift > 0
-            prod_sum_unnorm = floor(prod_sum_unnorm / 2^shift);
-            neab = neab - shift;
-        end
-    end
 
       
 end
@@ -1083,7 +1171,7 @@ end
 %% Takes in products significand and align based on exponents
 %% outputs aligned significands as usigned integers
 %---------------------------------------------
-function [maxExp, alignedSig] = AlignSignficand(x, xExp, c, neab, stkbit,minexplimit,c_min_exp_limit)
+function [maxExp, alignedSig,xsign] = AlignSignficand(x, xExp, c, neab, stkbit,minexplimit,c_min_exp_limit,armode)
 %FPBITS_IEEE2 Extract and align IEEE-754 significands with exponents
 %
 % Inputs:
@@ -1099,6 +1187,7 @@ function [maxExp, alignedSig] = AlignSignficand(x, xExp, c, neab, stkbit,minexpl
 %   neab       : updated extra bit allowance
 
     % Take absolute values
+    xsign = x<0;
     x = abs(x);
 
     %% Constants
@@ -1118,7 +1207,8 @@ function [maxExp, alignedSig] = AlignSignficand(x, xExp, c, neab, stkbit,minexpl
         expC(expC == -127) = -126;           % subnormal correction
 
         fracC    = bitand(cUint32, FP32_FRAC_MASK);
-        sigC     = fracC + uint32(rawExpC ~= 0) * FP32_IMPLICIT;   
+        sigC     = fracC + uint32(rawExpC ~= 0) * FP32_IMPLICIT; 
+        xsign      = [xsign, c<0];
     else
        if ~c_min_exp_limit
         expC     = [];
@@ -1126,7 +1216,7 @@ function [maxExp, alignedSig] = AlignSignficand(x, xExp, c, neab, stkbit,minexpl
        else
         expC     = -126;
         sigC     = 0;
-
+        xsign      = [xsign, 0];
        end
     end
     %% === Combine products with optional scalar 'c' ===
@@ -1150,26 +1240,166 @@ function [maxExp, alignedSig] = AlignSignficand(x, xExp, c, neab, stkbit,minexpl
         sigVals = bitshift(sigVals, neab);
     end
 
-    %% === Sticky bit handling ===
     validshifts_2 = shiftExps<=31; % otherwise octave miss up
-            if stkbit
-                bitlen=24+neab;
-                validshifts= shiftExps<=bitlen; %27 for H100
-                % invalid shifts lost all bits
-                lostMask(validshifts)   = bitshift(uint32(1), shiftExps(validshifts)) - 1;
-                lostMask(~validshifts)  = 2^(bitlen)-1;
-                lostBits   = bitand(sigVals, lostMask) ~= 0;
-                
-                sigVals(validshifts_2)  = bitshift(sigVals(validshifts_2), -shiftExps(validshifts_2));
-                sigVals(~validshifts_2) = 0;
-                alignedSig = sigVals * uint32(2^stkbit) + uint32(lostBits);
-            else
+    truncSig = zeros(size(sigVals), 'uint32');
+    truncSig(validshifts_2)  = bitshift(sigVals(validshifts_2), -shiftExps(validshifts_2));
+    truncSig(~validshifts_2) = 0;
 
-                alignedSig(validshifts_2) = bitshift(sigVals(validshifts_2), -shiftExps(validshifts_2));
-                alignedSig(~validshifts_2) = 0; 
-            end
+    % bits shifted out (all bits are lost for shifts > 31)
+    lostVal = sigVals;
+    lostVal(validshifts_2) = sigVals(validshifts_2) - ...
+        bitshift(truncSig(validshifts_2), shiftExps(validshifts_2));
+    lostAny = lostVal ~= 0;
+
+    switch armode
+        case {'rz', 'trunc'}
+            ulp = false(size(sigVals));
+        case 'rd'    % towards -Inf
+            ulp = lostAny & (xsign == 1);
+        case 'ru'    % towards +Inf
+            ulp = lostAny & (xsign == 0);
+        case 'rne'   % nearest, ties to even
+            sh   = double(shiftExps);
+            half = 2.^(sh - 1);
+            lv   = double(lostVal);
+            ulp  = (sh > 0) & ((lv > half) | ...
+                   ((lv == half) & (bitand(truncSig, uint32(1)) == 1)));
+        otherwise
+            error('AlignSignficand: unknown alignment rounding mode ''%s''.', armode);
+    end
+
+    alignedSig = truncSig + uint32(ulp);
+
+    if stkbit
+        alignedSig = alignedSig * uint32(2^stkbit) + uint32(lostAny);
+    end
 
 end
 
 
 
+
+
+
+
+
+%% Function: join the chains of one instruction
+% d = round_mode(chain(1) + chain(2)), one correctly rounded addition.
+%
+% chain          : the two chain values (fp32 numbers held in doubles)
+% rmode          : 'rne', 'ru', 'rd' or 'rz'
+% out_subnormals : 0 = subnormal results are flushed to zero
+% emin_output, NoManBitsOut, NoExpBitsOut : output format (fp32: -126, 23, 8)
+
+function d = join_chains(chain, rmode, out_subnormals, emin_output, ...
+                         NoManBitsOut, NoExpBitsOut)
+    if numel(chain) ~= 2
+        error('join_chains: implemented for two chains only.');
+    end
+    x = double(chain(1));  y = double(chain(2));
+
+    if ~isfinite(x) || ~isfinite(y)        % an overflowed chain: IEEE rules
+        d = x + y;                         % +-Inf, or NaN for Inf - Inf
+        return
+    end
+
+    % TwoSum: s + e == x + y exactly
+    s  = x + y;
+    bb = s - x;
+    e  = (x - (s - bb)) + (y - bb);
+
+    if s == 0                              % exact cancellation (e is 0 too)
+        if strcmp(rmode, 'rd') && (x ~= 0 || y ~= 0 || (1/x < 0 && 1/y < 0))
+            d = -0;                        % IEEE: x + (-x) = -0 under rd
+        else
+            d = 0;
+        end
+        return
+    end
+
+    p = NoManBitsOut;                      % fraction bits (23 for fp32)
+    [~, E] = log2(abs(s));                 % abs(s) in [2^(E-1), 2^E)
+    q_exp = E - 1 - p;                     % spacing of the grid around s
+    % if s is a power of two and the exact value lies just below it in
+    % magnitude, the grid below s is twice as fine
+    if abs(s) == 2^(E-1) && e ~= 0 && sign(e) ~= sign(s)
+        q_exp = q_exp - 1;
+    end
+    if out_subnormals
+        q_exp = max(q_exp, emin_output - p);   % subnormal grid
+    end
+    ulp = 2^q_exp;
+
+    q  = s / ulp;                          % exact: s has at most 53 bits
+    fl = floor(q);
+    fr = q - fl;                           % fraction part of q, exact
+    t  = sign(e);                          % exact value = (q + t*eps) * ulp
+
+    % floor and ceiling of q + t*eps
+    if fr > 0 || t >= 0, lo = fl; else, lo = fl - 1; end
+    if fr > 0 || t > 0,  hi = fl + 1; else, hi = fl; end
+    if fr == 0 && t == 0, hi = fl; end
+
+    switch rmode
+        case 'rd'
+            r = lo;
+        case 'ru'
+            r = hi;
+        case 'rz'
+            if s > 0, r = lo; else, r = hi; end
+        case 'rne'
+            if lo == hi
+                r = lo;
+            elseif fr == 0                 % q is an integer, only the tail differs
+                r = fl;
+            elseif fr > 0.5 || (fr == 0.5 && t > 0)
+                r = hi;
+            elseif fr < 0.5 || (fr == 0.5 && t < 0)
+                r = lo;
+            else                           % exact tie: to even
+                if mod(lo, 2) == 0, r = lo; else, r = hi; end
+            end
+        otherwise
+            error('join_chains: unknown rounding mode ''%s''.', rmode);
+    end
+    d = r * ulp;
+
+    % overflow (IEEE 754: directed modes may return the largest finite value)
+    emax_output = 2^(NoExpBitsOut - 1) - 1;
+    big = 2^(emax_output + 1);
+    fmax = (2 - 2^-p) * 2^emax_output;
+    if abs(d) >= big
+        if strcmp(rmode, 'rne') || (strcmp(rmode, 'ru') && d > 0) || ...
+                                   (strcmp(rmode, 'rd') && d < 0)
+            d = sign(d) * Inf;
+        else
+            d = sign(d) * fmax;
+        end
+    end
+
+    % flush subnormal results
+    if ~out_subnormals && abs(d) < 2^emin_output
+        d = 0;
+    end
+end
+
+
+
+%% Function: one correctly rounded FMA step, s <- round(s + a*b)
+% The product is exact in double for 8-, 11- and 16-bit significands, and
+% join_chains rounds the exact sum of two doubles correctly.
+function s = fma_step(s, a, b, P, emin_in, emin_out, NoManBitsOut, NoExpBitsOut)
+    if ~P.in_subnormals                % subnormal inputs read as zero
+        if abs(a) < 2^emin_in, a = 0; end
+        if abs(b) < 2^emin_in, b = 0; end
+    end
+    if ~P.out_subnormals && abs(s) < 2^emin_out
+        s = 0;
+    end
+    p = a * b;
+    if p == 0
+        return                         % nothing to add
+    end
+    s = join_chains([s, p], P.frmode, P.out_subnormals, emin_out, ...
+                    NoManBitsOut, NoExpBitsOut);
+end
