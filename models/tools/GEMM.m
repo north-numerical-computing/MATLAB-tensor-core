@@ -88,7 +88,7 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
     % Extracting features and initializing constants
     % ---------------------------------------------------------
     fmt = fpformatinfo(outformat);
-    if ~isfield(params, 'NoManBitsOut')
+    if ~isfield(params, 'NoManBitsOut') || params.NoManBitsOut==0
         params.NoManBitsOut = fmt.manBits;
     end
     params.NoExpBitsOut = fmt.expBits;
