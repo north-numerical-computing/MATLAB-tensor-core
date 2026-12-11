@@ -50,10 +50,8 @@ def_params.neab = Inf;        % Number of extra alignment bits (guard precision)
 %---------------- Rounding configuration ----------------%
 def_params.frmode         = 'rne';  % Final rounding mode:
                                    % 'rne' = round-to-nearest-even
-def_params.armode = 'rd';   % Rounding mode during 2-operand alignment:
-                                   % 'rd' = round-down (towards -Inf)
-                                   % (multi-operand alignment uses truncation)
-
+def_params.armode_gb = 'rd';   % due to correct rounding arc, this param is not used
+def_params.armode_nns = 'rd'   % not used in correct_rounding architecture
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
 
 %---------------- Accumulation architecture ----------------%
@@ -63,6 +61,7 @@ def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product su
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
 def_params.pair_wise_sum     = 0;   % Enable pair-wise summation (not implemented)
 def_params.denorm_prd        = 0;  % 1 keep denormalised, 0 normalised
+def_params.interleaved_chains = 0; % not used
 
 %---------------- Exponent handling ----------------%
 def_params.min_exp_limit   = -1024; % Minimum exponent allowed for product alignment
