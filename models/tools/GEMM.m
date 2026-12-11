@@ -4,7 +4,13 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
     %% Check matrix multiplication compatibility
     [M, K1] = size(A);
     [K2, N] = size(B);
+    [~,Nc] = size(C);
     
+    if Nc==1 
+        C=repmat(C,[1,N]);
+    end
+
+
     if K1 ~= K2
         error('Matrix dimensions are not compatible for multiplication: A is %dx%d, B is %dx%d.', M, K1, K2, N);
     end
@@ -19,8 +25,8 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
     % CPFloat settings for the default input format.
     def_inopts.format = 'fp16';
     def_inopts.round  = 1; 
-    def_inopts.infinity=1;
-
+    def_inopts.infinity = 1;
+    
         
     % CPFloat settings for the default output format.
     def_outopts.format = 'fp32';
@@ -45,19 +51,6 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
         end
         def_inopts.format=informat;
         def_inopts.round = 1;
-
-       % Configure AMD CDNA3 FP8 FNUZ formats. Assuming roundtonearest for float/double to fp8-fnuz formats
-        if isfield(params, 'fp8_fnuz') && params.fp8_fnuz == 1
-            def_inopts.format='c';
-            def_inopts.saturation=1;
-           switch informat
-               case {'fp8-e5m2','fp8','E5M2'}
-                 def_inopts.params=[3,-15,15];   
-               case {'fp8-e4m3','bf8','E4M3'}   
-                   def_inopts.params=[4,-7,7];
-               otherwise
-           end
-        end
     
         if exist('outformat', 'var')
             def_outopts.format = outformat;
@@ -68,15 +61,19 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
     else % bfloat16
         def_inopts.format=informat;
         def_inopts.round = 1;
-    end
-    
-    % Inputs are rounded to their respective precision via CPFloat
-    if exist('cpfloat', 'file')
-        A=cpfloat(alpha*A, def_inopts);
-        B=cpfloat(B, def_inopts);
-        C=cpfloat(beta*C, def_outopts);
-    else
         
+    end
+    def_inopts.subnormal=params.in_subnormals;
+    def_outopts.subnormal=params.out_subnormals;
+    
+
+    % Inputs are rounded to their respective precision via CPFloat
+    A=alpha*A; C=beta*C;
+    if exist('cpfloat', 'file')
+        A=cpfloat((alpha*A), def_inopts);
+        B=cpfloat(B, def_inopts);
+        C=cpfloat((beta*C), def_outopts);
+    else
         fprintf(['CPFloat lib. is not used. Input matrices A, B' ...
             ' and C are assumed to be rounded to their respective' ...
             ' precisions.\n']);
@@ -91,22 +88,17 @@ function D=GEMM(alpha, A, B, beta, C, informat, outformat, params)
     % Extracting features and initializing constants
     % ---------------------------------------------------------
     fmt = fpformatinfo(outformat);
-    params.NoManBitsOut = fmt.manBits;
+    if ~isfield(params, 'NoManBitsOut')
+        params.NoManBitsOut = fmt.manBits;
+    end
     params.NoExpBitsOut = fmt.expBits;
     fmt = fpformatinfo(informat);
     params.NoExpBitsIn = fmt.expBits;
     params.NoManBitsIn = fmt.manBits;
-
-    %% --------------------------------------------------------
-    % Simulation Model Params
-    % ---------------------------------------------------------
+    
+    % recursive over nfma blocks
     nfma=params.fma;
-    % Special case: Ada / L40S where number of alignment bits is negative for fp8
-    if params.neab < 0
-            % Special case of Ada/L40S
-            params.NoManBitsOut = params.NoManBitsOut + params.neab;
-        
-    end
+   
 
     %% --------------------------------------------------------
     % Flatten/reshape A to row vector and compute K
@@ -144,19 +136,15 @@ if M>2 && exist('ver','file') && ~isempty(ver('parallel')) && exist('feature') &
                         
                         d=0;
                         for n = 1:N                         % columns of B
-                
+                        
                         % -------------------------------------------------------------
                         % Pad to make length an integral multiple of nfma
                         % -------------------------------------------------------------
                         b = [reshape(B(:, n), 1, []),zeros(1,pad_size)];    % take n-th column of B
                         c = C(m, n);                    % element C(m, n)
-                        
-                        
-                        
                         K = numel(a);
-                        r = a .* b;                     % elementwise multiply
-                        
-                        combined=[r,c];
+                        r = (double(a) .* double(b));                     % elementwise multiply
+                        combined=[r,double(c)];
                         if  any(isnan(combined)) || any(isinf(combined))
                             if any(isnan(combined))
                                 D(m,n) = NaN;           % NaN takes priority
@@ -207,7 +195,7 @@ else % if M>2 && parallel_cores
 
             %% Recursive Addition of TC Results 
                 for m = 1:M                             % rows of A
-    
+                    %fprintf('Row %d\n', m); % ❌ NOT reliable (unordered output)
                     a = [reshape(A(m, :), 1, []),zeros(1,pad_size)];        % take m-th row of A
     
     
@@ -224,9 +212,9 @@ else % if M>2 && parallel_cores
                     
                     
                     K = numel(a);
-                    r = a .* b;                     % elementwise multiply
-                    combined=[r,c];
-                    if any(isnan(combined)) || any(isinf(combined))
+                    r = (double(a) .* double(b));                     % elementwise multiply
+                    combined=[r,double(c)];
+                    if (any(isnan(combined)) || any(isinf(combined)))
                             if any(isnan(combined))
                                 D(m,n) = NaN;           % NaN takes priority
                             elseif any(combined == Inf) && any(combined == -Inf)
@@ -340,13 +328,13 @@ function fmt = fpformatinfo(fmtName)
             fmt.manBits     = 10;
             fmt.hasImplicit = true;
 
-        case {'fp8-e4m3','e4m3','fp8'} % fp8 from AMD Guys
+        case {'fp8-e4m3','e4m3','bf8'} % bf8 from AMD Guys
             fmt.totalBits   = 8;
             fmt.expBits     = 4;
             fmt.manBits     = 3;
             fmt.hasImplicit = true;
 
-        case {'fp8-e5m2','e5m2','bf8'}  % bf8 solely for e5m2, from AMD Guys
+        case {'fp8-e5m2','e5m2','fp8'}  % fp8 solely for e5m2, from AMD Guys
             fmt.totalBits   = 8;
             fmt.expBits     = 5;
             fmt.manBits     = 2;
@@ -374,4 +362,8 @@ function fmt = fpformatinfo(fmtName)
     fmt.bias = 2^(fmt.expBits-1) - 1;
 
 end
+
+
+
+
 
