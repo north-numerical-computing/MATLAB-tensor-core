@@ -54,9 +54,10 @@ def_params.neab = 1;        % Number of extra alignment bits (guard precision)
 %---------------- Rounding configuration ----------------%
 def_params.frmode = 'rz';  % Final rounding mode:
                                    % 'rne' = round-to-nearest-even
-def_params.armode = 'rz';   % Rounding mode during 2-operand alignment:
+def_params.armode_gb = 'rz';   % Rounding mode during 2-operand alignment:
                                    % 'rd' = round-down (towards -Inf)
                                    % (multi-operand alignment uses truncation)
+def_params.armode_nns = 'rz';      % this parameter is not used in NVIDIA/ instead in AMD CDNA 3
 
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
 
@@ -67,6 +68,7 @@ def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product su
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
 def_params.pair_wise_sum     = 0;   % Enable pair-wise summation (not implemented)
 def_params.denorm_prd        = 1;  % 1 keep denormalised, 0 normalised
+def_params.interleaved_chains = 0; % used for intel chains, takes priority over global. alignment
 
 %---------------- Exponent handling ----------------%
 def_params.min_exp_limit   = -132; % Minimum exponent allowed for product alignment
