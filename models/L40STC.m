@@ -29,15 +29,14 @@ addpath('tools')
 % Generic_TC_Model.m for the information.
 %---------------- Core configuration ----------------%
 def_params.fma  = 8;        % Number of products in one FMA group
-                            % for bf16 input without _1k subscript, fma=2
 def_params.neab = 1;        % Number of extra alignment bits (guard precision)
 
 %---------------- Rounding configuration ----------------%
 def_params.frmode = 'rz';  % Final rounding mode:
                                    % 'rne' = round-to-nearest-even
-def_params.armode = 'rz';   % Rounding mode during 2-operand alignment:
+def_params.armode_gb = 'rz';   % Rounding mode during 2-operand alignment:
                                    % 'rd' = round-down (towards -Inf)
-                                   % (multi-operand alignment uses truncation)
+def_params.armode_nns = 'nns';  % this round mode is not used in NVIDIA,                              
 
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
 
@@ -48,6 +47,7 @@ def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product su
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
 def_params.pair_wise_sum     = 0;   % Enable pair-wise summation (not implemented)
 def_params.denorm_prd        = 1;  % 1 keep denormalised, 0 normalised
+def_params.interleaved_chains = 0; % this is for XMX two chain architecture, takes priority over 
 %---------------- Exponent handling ----------------%
 def_params.min_exp_limit   = -132; % Minimum exponent allowed for product alignment
 def_params.c_min_exp_limit = 0;     % Control minimum exponent for c:
@@ -84,10 +84,12 @@ elseif ismember(informat, {'tf32', 'tensorfloat32'})
 elseif ismember(informat, {'fp8-e5m2','fp8-e4m3','e5m2','e4m3'}) 
     def_params.fma = 16;
     def_params.neab=-10;
+    def_params.NoManBitsOut=23-10;
     
     if exist('outformat', 'var')
         if ismember(outformat, {'fp16','binary16','half'})
             def_params.frmode='rne';
+            def_params.NoManBitsOut=10;
         end
     end
 end
