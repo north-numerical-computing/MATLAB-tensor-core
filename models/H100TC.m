@@ -52,10 +52,10 @@ def_params.neab = 2;        % Number of extra alignment bits (guard precision)
 %---------------- Rounding configuration ----------------%
 def_params.frmode = 'rz';  % Final rounding mode:
                                    % 'rne' = round-to-nearest-even
-def_params.armode = 'rz';   % Rounding mode during 2-operand alignment:
+def_params.armode_gb = 'rz';   % Rounding mode during 2-operand alignment:
                                    % 'rd' = round-down (towards -Inf)
                                    % (multi-operand alignment uses truncation)
-
+def_params.armode_nns = 'rz';     % not used in NVIDIA
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
 
 %---------------- Accumulation architecture ----------------%
@@ -65,7 +65,7 @@ def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product su
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
 def_params.pair_wise_sum     = 0;   % Enable pair-wise summation (not implemented)
 def_params.denorm_prd        = 1;  % 1 keep denormalised, 0 normalised
-
+def_params.interleaved_chains = 0;
 %---------------- Exponent handling ----------------%
 def_params.min_exp_limit   = -133; % Minimum exponent allowed for product alignment
 def_params.c_min_exp_limit = 0;     % Control minimum exponent for c:
@@ -107,9 +107,11 @@ elseif ismember(informat, {'fp8-e5m2','fp8-e4m3','e5m2','e4m3'})
         % 16-element vectors.
         def_params.fma = 32;
         def_params.neab=-10;
+        def_params.NoManBitsOut = 13;
         if exist('outformat', 'var')
             if ismember(outformat, {'fp16','binary16','half'})
                 def_params.frmode='rne';
+                def_params.NoManBitsOut = 10;
             end
         end
 end
