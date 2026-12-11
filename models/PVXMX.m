@@ -47,20 +47,30 @@ end
 %==========================================================================
 
 %---------------- Core configuration ----------------%
-def_params.fma  = 2;        % Number of products in one FMA group
+def_params.fma  = 16;        % Number of products in one FMA group
 def_params.neab = 4;        % Number of extra alignment bits (guard precision)
 
 %---------------- Rounding configuration ----------------%
 def_params.frmode         = 'rne';  % Final rounding mode:
                                    % 'rne' = round-to-nearest-even
-def_params.armode = 'rd';   % Rounding mode during 2-operand alignment:
-                                   % 'rd' = round-down (towards -Inf)
-                                   % (multi-operand alignment uses truncation)
-def_params.rd_norm_aware = 0;    % RD of Sacc with Norm. aware
+def_params.armode_gb = 'rd';   %  global alignment rounding mode
+def_params.armode_nns = 'rz';  %  non-normalised sum addition alignment rounding mode                                 
+def_params.rd_norm_aware = 0;    % parameter needed in CDNA 3 arch for psum RD to 31 bits
 def_params.stkbitenabled  = 0;      % Enable sticky bit during alignment (1 = enabled)
+
+def_params.join_rmode = 'rne';   % chain joining rounding mode
 
 %---------------- Accumulation architecture ----------------%
 def_params.global_alignment  = 1;   % Align all products (and optionally c) to a common exponent
+def_params.interleaved_chains = 1;  % interleaved-chain X and Y with step-size, it takes priority over gb-alignment
+
+def_params.step_size = 2;           % 2 in bf16/fp16 and 1 in tf32
+
+def_params.n_chains = 2;            % number of chains, XMX has 2, X and Y
+def_params.chain_c_entry = 'first'; 
+
+
+
 def_params.late_partial_sum  = 0;   % Add accumulation term 'c' after product summation
                                    % (products kept in denormalised form)
 def_params.odd_even_grouping = 0;   % Enable separate accumulation of odd/even उत्पाद
@@ -69,7 +79,7 @@ def_params.denorm_prd        = 1;  % 1 keep denormalised, 0 normalised
 
 %---------------- Exponent handling ----------------%
 def_params.min_exp_limit   = -1024; % Minimum exponent allowed for product alignment
-def_params.c_min_exp_limit = 1;     % Control minimum exponent for c:
+def_params.c_min_exp_limit = 0;     % Control minimum exponent for c:
                                    % 1 → clamp to -126 (FP32 subnormal boundary)
                                    % 0 → allow special handling when c = 0
 def_params.prd_limit = 0;          % products are limited by output exponent bits, 1: yes, 0: allowed to exceed                                       
@@ -87,12 +97,15 @@ def_params.out_subnormals = 0;   % Output subnormal support:
                                 % 0 → flush subnormal results to zero
 
 % Configure model based on input format
-if ismember(informat, {'fp16','half','binary16','bf16',...
-        'brainfloat16','bfloat16'})
+if ismember(informat, {'fp16','half','binary16'})
+   def_params.in_subnormals  = 1; 
+   
+elseif ismember(informat, {'bf16','bfloat16','brainfloat16'})
    % Default configuration
 
 elseif ismember(informat, {'tf32','tensorfloat32','xf32'}) 
-        def_params.fma = 1;   
+        def_params.fma = 8;
+        def_params.step_size = 1; 
 else
   % Should not be reached due to earlier validation
   error("Error detected in input format setting in PVXMX.m file");
