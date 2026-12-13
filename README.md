@@ -1,11 +1,11 @@
-MATLAB Tensor & Matrix Core models
+MATLAB Tensor, Matrix Cores and Xe Matrix eXtensions models
 --
 
 [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=north-numerical-computing/MATLAB-tensor-core)
 
 ## Overview
 
-This repository provides accurate tensor (NVIDIA) and matrix (AMD) core models written in MATLAB. It also includes parts of the model validation data which is used to refine the models as shown in [1].
+This repository provides accurate tensor (NVIDIA), matrix (AMD) and XMX (intel) core models written in MATLAB. It also includes parts of the model validation data which is used to refine the models as shown in [1].
 
 The [models](models/) directory contains the MATLAB models of tensor cores of several NVIDIA GPUs and matrix cores of three arch of AMD GPUs, all of which are build on the parameterised model in [Generic_BFMA_TC.m](models/tools/Generic_BFMA_TC.m). For example the [B200TC.m](models/B200TC.m) models the General Matrix Multiply (GEMM) based on the accurate model of a tensor core in the NVIDIA Blackwell B200 GPUs. In the current version of the toolbox, the models take matrices and input and output floating-point formats as inputs and multiply the matrices by using a recursive summation algorithm to accummulate the results of several tensor core invocations.
 
@@ -110,7 +110,7 @@ Matrix core models of
 3. CDNA 3 (MI300, MI300A, MI300X)
 
 Xe Matrix eXtension (XMX) cores on
-1. Intel Ponte Vecchio Max 1550 (soon)
+1. Intel Ponte Vecchio Max 1550
 
 Advanced Matrix Extensions on
 1. 4th Gen Xeon Processor
