@@ -227,9 +227,6 @@ if ~pair_wise_sum
     if odd_even_grouping
         prod_exp(prod_zeroIdxs) = -1024; % avoid -Inf issues
     end
-    
-    % Extract sign bits
-    sign_bits = (prod_sig < 0);
 
 end
 
@@ -241,13 +238,9 @@ end
 % Model 1: Correct Rounding / Exact accumulation (Kulisch accumulator)
 %--------------------------------------------------------------------------
 if correct_rounding
-    
-    if ~c_zero_check
-        sign_bits(end+1) = (c < 0);
-    end
-    
+    % Kulisch Accumulator bit-wise
     [dbits, dexp, sOut] = Kulisch_Accumulation( ...
-        prod_sig, prod_exp, c, sign_bits, c_zero_check);
+        prod_sig, prod_exp, c, c_zero_check);
 
 
 %% --------------------------------------------------------------------------
@@ -264,10 +257,6 @@ elseif pair_wise_sum
 % Model 3: Global alignment model (e.g., NVIDIA / CDNA-3)
 %--------------------------------------------------------------------------
 elseif global_alignment
-    % Include accumulation term early unless delayed
-    if ~c_zero_check && ~late_partial_sum
-        sign_bits(end+1) = (c < 0);
-    end
     % pass c=0 in case late_partial_sum parameter is ON
     c_temp = c;
     c_temp(late_partial_sum == 1) = 0;
@@ -745,15 +734,19 @@ end
 %==========================================================================
 %% Function: Kulisch Accumulation
 %==========================================================================
-function [dbits, dexp, signOut] = Kulisch_Accumulation(prod_sig, prod_exp, c, signBits,c_zero_check)
+function [dbits, dexp, signOut] = Kulisch_Accumulation(prod_sig, prod_exp, c,c_zero_check)
 
     % Include constant term if non-zero
+    % sign bits 
+    signBits = prod_sig<0;
     if ~c_zero_check
         [~, constExp] = log2(abs(c));
         prod_exp(end+1) = constExp - 1;
         prod_sig(end+1) = c / 2^prod_exp(end);
+        signBits(end+1)= c<0;
     end
-
+    
+    
     % Align significands
     [alignedExp, significandBits] = AlignSignificandBits(prod_sig);
     alignedExp = alignedExp + prod_exp;
