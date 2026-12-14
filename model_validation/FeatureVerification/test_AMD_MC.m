@@ -48,9 +48,9 @@ addpath(fullfile(here, '..', 'models', 'tools'), '-end');
 T = struct('pass', 0, 'fail', 0);
 for g = 1:numel(archs)
     switch upper(archs{g})
-        case 'CDNA1', T = test_cdna1(T, 'CDNA1');
-        case 'CDNA2', T = test_cdna2(T, 'CDNA2');
-        case 'CDNA3', T = test_cdna3(T, 'CDNA3');
+        case 'CDNA1', T = test_cdna1(T, 'MI100MC');
+        case 'CDNA2', T = test_cdna2(T, 'MI210MC');
+        case 'CDNA3', T = test_cdna3(T, 'MI300XMC');
         otherwise, error('test_AMD_MC:arch', 'Unknown architecture "%s" (use CDNA1, CDNA2 or CDNA3).', archs{g});
     end
 end
