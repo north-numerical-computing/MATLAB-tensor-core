@@ -186,6 +186,21 @@ function T = run_fp32_tests(T, gpu, cfg)
                  1, 0:4, [1 1 1 2^-9 2^-12], 4 + 2^-9);
         T = runp(T, 'fp8 two carries: c = 1, p0..p2 = 1, p3 = 2^-9, p4 = 2^-11 -> 4 + 2^-9 + 2^-11 (kept)', ...
                  1, 0:4, [1 1 1 2^-9 2^-11], 4 + 2^-9 + 2^-11);
+        T = runp(T, 'fp8 on grid: c = 1, p0 = 2^-13 -> 1 + 2^-13 (kept, no carry)', ...
+                 1, 0, 2^-13, 1 + 2^-13);
+        T = runp(T, 'fp8 carry: c = 1, p0 = 1, p1 = p2 = 2^-13 -> 2 + 2^-12 (2^-13 terms summed first)', ...
+                 1, [0 1 2], [1 2^-13 2^-13], 2 + 2^-12);
+
+        % fp8, subnormal c, all products zero. A subnormal c counts as
+        % exponent -126, so the grid is 2^(-126-13) = 2^-139 and bits of c
+        % below it are truncated. (Model prediction; Hopper mma.sync keeps c
+        % unchanged, wgmma / Ada mma.sync not yet measured.)
+        T = run(T, 'fp8 subnormal c = 2^-127, no products -> c', ...
+                2^-127, [], [], [], 2^-127);
+        T = run(T, 'fp8 subnormal c = 2^-139 (lowest grid bit), no products -> c', ...
+                2^-139, [], [], [], 2^-139);
+        T = run(T, 'fp8 subnormal c = 2^-140 (below grid), no products -> +0', ...
+                2^-140, [], [], [], 0, true);
     end
 
     % 2. Final rounding: truncation (RZ)
@@ -327,6 +342,19 @@ function T = run_fp16_out_tests(T, gpu, cfg)
     T = run(T, 'no overflow: 65504 + 8 -> 65504', 65504, 0, 4, 2, 65504);
     T = run(T, 'subnormal output 2^-18', 0, 0, 2^-9, 2^-9, 2^-18);
     T = run(T, 'NaN input', 0, 0, NaN, 1, NaN);
+    if strncmp(f, 'fp8', 3)
+        % fp8 inputs, fp16 output: the sum is exact on the 2^-13 grid and
+        % RNE to fp16 sees all of its bits (no extra truncation to 13 bits).
+        T = run(T, 'fp8 RNE: c = 1, p0 = 2^-13 -> 1 (below half an fp16 ulp)', ...
+                1, 0, 2^-6, 2^-7, 1);
+        % 2 + 2^-10 is a tie between 2 and 2 + 2^-9 (fp16 ulp at 2 is 2^-9).
+        T = run(T, 'fp8 RNE: c = 1, p0 = 1, p1 = 2^-10 -> 2 (tie to even)', ...
+                1, [0 1], [1 2^-5], [1 2^-5], 2);
+        T = run(T, 'fp8 RNE: c = 1, p0 = 1, p1 = 2^-10, p2 = 2^-14 -> 2 (2^-14 below grid, still a tie)', ...
+                1, [0 1 2], [1 2^-5 2^-7], [1 2^-5 2^-7], 2);
+        T = run(T, 'fp8 RNE: c = 1, p0 = 1, p1 = 2^-10, p2 = 2^-13 -> 2 + 2^-9 (2^-13 breaks the tie)', ...
+                1, [0 1 2], [1 2^-5 2^-6], [1 2^-5 2^-7], 2 + 2^-9);
+    end
     % Minimum exponent for alignment (model: min_exp_limit = L, fp16 output).
     %     p0 + 2^-25 + h: 2^-25 is half the fp16 subnormal step, a tie that
     %     rounds to even (down to p0) unless the h bits survive alignment.
