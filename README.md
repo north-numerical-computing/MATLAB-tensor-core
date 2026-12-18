@@ -1,4 +1,4 @@
-MATLAB Tensor, Matrix Cores and Xe Matrix eXtensions models
+MATLAB Tensor Core: A collection of matrix multiplier models
 --
 
 [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=north-numerical-computing/MATLAB-tensor-core)
@@ -118,6 +118,6 @@ Advanced Matrix Extensions on
 3. 6th Gen Xeon Processor
  
 ## References
-[1] F. A. Khattak, M. Mikaitis and C. J. Graziani, *[Accurate Models of AMD Matrix Cores](https://arxiv.org/abs/2609.14845)*.<br>
-[2] F. A. Khattak and M. Mikaitis, *[Accurate Models of NVIDIA Tensor Cores](https://doi.org/10.1145/3830409)*, ACM Transactions on Architecture and Code Optimization (TACO).<br>
+[1] F. A. Khattak, M. Mikaitis and C. J. Graziani, *[Accurate Models of AMD Matrix Cores](https://arxiv.org/abs/2609.14845)*. Preprint. Sep. 2026. <br>
+[2] F. A. Khattak and M. Mikaitis, *[Accurate Models of NVIDIA Tensor Cores](https://doi.org/10.1145/3830409)*, ACM Transactions on Architecture and Code Optimization (TACO). Aug. 2026. <br>
 [3] F. A. Khattak and M. Mikaitis, [Generalized Methodology for Determining Numerical Features of Hardware Floating-Point Matrix Multipliers: Part I](https://ieeexplore.ieee.org/abstract/document/11196657). 2025 IEEE High Performance Extreme Computing Conference (HPEC). Sep. 2025.<br>
