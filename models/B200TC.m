@@ -102,7 +102,6 @@ elseif ismember(informat, {'fp8-e5m2','fp8-e4m3','e5m2','e4m3'})
         % 16-element vectors.
         def_params.fma = 32;   
         if exist('outformat', 'var')
-            outformat='fp32';
             if ismember(outformat, {'fp16','binary16','half'})
                 def_params.frmode='rne';
             end
